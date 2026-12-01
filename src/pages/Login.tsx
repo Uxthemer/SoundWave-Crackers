@@ -4,9 +4,7 @@ import { motion } from "framer-motion";
 import { Phone, Mail, LogIn, AlertCircle, Lock, KeyRound, Eye, EyeOff, ArrowRight } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { OTPVerification } from "../components/OTPVerification";
-import { supabase } from "../lib/supabase";
 import { requestPasswordReset } from "../lib/passwordReset";
-import { decodeStoredPassword } from "../lib/legacyPasswordStore";
 import toast from "react-hot-toast";
 import { z } from "zod";
 import { CheckCircle2, XCircle, AlertTriangle } from "lucide-react";
@@ -246,34 +244,15 @@ export function Login() {
 
   const handleVerified = async () => {
     try {
-      const { data: phoneUser, error: phoneUserError } = await supabase
-        .from("user_profiles")
-        .select("email, pwd")
-        .eq("phone", phone)
-        .single();
-      if (phoneUserError) throw phoneUserError;
-      if (!phoneUser) throw new Error("No account found for this number");
-
-      // The OTP proves the phone number; the actual Supabase session still
-      // comes from an email + password sign-in, replayed from the mirror
-      // that password resets now keep in step.
-      const storedPassword = decodeStoredPassword(phoneUser.pwd);
-      if (!storedPassword) {
-        // Older accounts predate the mirror. Send them down a route that
-        // works instead of failing with "verification failed", which points
-        // at the OTP they just completed correctly.
-        showToast(
-          "error",
-          "Phone sign-in is not set up for this account yet. Please sign in with your email, or use Forgot Password."
-        );
-        return;
-      }
-
-      const { error } = await signInWithEmail(phoneUser.email, storedPassword);
-      if (error) throw error;
-
-      showToast("success", "Successfully signed in!");
-      navigate(returnTo);
+      // Phone sign-in used to read the customer's password back out of a
+      // public table and replay it — that store has been erased. It stays
+      // off (its tab is hidden) until it is rebuilt with the OTP verified on
+      // the server and no stored password.
+      setShowOTPVerification(false);
+      showToast(
+        "error",
+        "Phone sign-in is not available. Please sign in with your email, or use Forgot Password."
+      );
     } catch (error: any) {
       console.error(error);
       showToast("error", "Verification failed. Please try again.");

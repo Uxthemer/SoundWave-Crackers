@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { supabase } from "../lib/supabase";
-import { encodeStoredPassword } from "../lib/legacyPasswordStore";
 import toast from "react-hot-toast";
 import {
   CheckCircle2,
@@ -258,37 +257,6 @@ export function UpdatePassword() {
     };
   }, []);
 
-  /**
-   * Writes the new password into the `user_profiles.pwd` mirror that phone
-   * sign-in reads. Reports rather than throws — see the call site.
-   */
-  const syncStoredPassword = async (password: string) => {
-    try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (!user) throw new Error("Recovery session ended");
-
-      const { error } = await supabase
-        .from("user_profiles")
-        .update({ pwd: encodeStoredPassword(password) })
-        .eq("user_id", user.id);
-      if (error) throw error;
-    } catch (err) {
-      // Email sign-in works from here on; only phone sign-in would be stale,
-      // so say so specifically instead of implying the reset failed.
-      console.error("Failed to sync stored password for phone login:", err);
-      toast(
-        <span className="flex items-center">
-          <XCircle className="text-amber-600 w-5 h-5 mr-2" />
-          Password changed, but phone sign-in could not be updated. Please sign
-          in with your email, or contact us.
-        </span>,
-        { duration: 9000, style: { background: "#fff7e6", color: "#222" } }
-      );
-    }
-  };
-
   const handleUpdate = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
@@ -310,15 +278,6 @@ export function UpdatePassword() {
     try {
       const { error } = await supabase.auth.updateUser({ password: newPwd });
       if (error) throw error;
-
-      // Phone sign-in replays the password out of user_profiles.pwd, so a
-      // reset that only changed the auth password would leave phone login
-      // trying the old one. Update the mirror in the same breath.
-      //
-      // This runs AFTER the real password change and never blocks it: the
-      // account password is already updated at this point, and failing the
-      // whole reset over the mirror would be worse than a warning.
-      await syncStoredPassword(newPwd);
 
       toast(
         <span className="flex items-center">
