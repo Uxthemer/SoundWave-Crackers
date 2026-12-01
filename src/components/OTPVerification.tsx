@@ -57,13 +57,13 @@ export function OTPVerification({
       setStatus("verifying");
 
       // Check if phone number already exists
-      const { data: existingPhone } = await supabase
-        .from("user_profiles")
-        .select("phone")
-        .eq("phone", newPhone)
-        .single();
+      // Profiles are private; ask the yes/no check instead of reading them.
+      const { data: clash } = await supabase.rpc("account_conflict", {
+        p_email: null,
+        p_phone: newPhone,
+      });
 
-      if (existingPhone) {
+      if (clash === "phone") {
         throw new Error("Phone number already exists");
       }
 

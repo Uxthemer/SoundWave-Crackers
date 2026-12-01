@@ -16,7 +16,6 @@ import {
 } from "firebase/auth";
 import { Session, User } from "@supabase/supabase-js";
 import { supabase } from "../lib/supabase";
-import { encodeStoredPassword } from "../lib/legacyPasswordStore";
 import { auth } from "../lib/firebase";
 import { Database } from "../types/supabase";
 import { v4 as uuidv4 } from "uuid";
@@ -182,25 +181,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const checkExistingUser = async (email: string, phone: string) => {
     try {
-      // Check email
-      const { data: emailUser } = await supabase
-        .from("user_profiles")
-        .select("id")
-        .eq("email", email)
-        .maybeSingle();
+      // Profiles are private, so the signup page cannot look them up itself:
+      // account_conflict answers only "which of these is taken", never the row.
+      const { data: clash, error } = await supabase.rpc("account_conflict", {
+        p_email: email,
+        p_phone: phone,
+      });
+      if (error) throw error;
 
-      if (emailUser) {
+      if (clash === "email") {
         return { exists: true, message: "Email already exists. Please login." };
       }
-
-      // Check phone
-      const { data: phoneUser } = await supabase
-        .from("user_profiles")
-        .select("id")
-        .eq("phone", phone)
-        .maybeSingle();
-
-      if (phoneUser) {
+      if (clash === "phone") {
         return {
           exists: true,
           message: "Phone number already exists. Please login.",
@@ -216,33 +208,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signInWithEmail = async (email: string, password: string) => {
     try {
-      // Check if user exists and is verified
-      const { data: userProfile } = await supabase
-        .from("user_profiles")
-        .select("*")
-        .eq("email", email)
-        .maybeSingle();
-
-      if (!userProfile) {
-        navigate("/signup");
-        return { error: new Error("User not found. Please sign up.") };
-      }
-
-      // if (!userProfile.phone_verified) {
-      //   navigate("/signup");
-      //   return {
-      //     error: new Error(
-      //       "Phone number not verified. Please complete signup process."
-      //     ),
-      //   };
-      // }
-
-      // Proceed with supabase authentication
       const { data, error } = await supabase.auth.signInWithPassword({
         email,
         password,
       });
-      if (error) throw error;
+      if (error) {
+        // Profiles are private, so "no such account → go to signup" is asked
+        // only after a failed attempt, through the same yes/no check signup
+        // uses, instead of reading the profile before signing in.
+        if (error.message === "Invalid login credentials") {
+          const { data: clash } = await supabase.rpc("account_conflict", {
+            p_email: email,
+            p_phone: null,
+          });
+          if (clash !== "email") {
+            navigate("/signup");
+            return { error: new Error("User not found. Please sign up.") };
+          }
+          return { error: new Error("Incorrect password. Please try again, or use Forgot Password.") };
+        }
+        throw error;
+      }
 
       if (data.user) {
         setUser(data.user);
@@ -292,9 +278,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             email: data.email,
             phone: data.phone,
             phone_verified: true,
-            // Phone sign-in reads the password back from here. Without it a
-            // new account can never sign in by phone, only by email.
-            pwd: encodeStoredPassword(data.password),
           });
 
         if (profileError) throw profileError;
@@ -313,22 +296,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signInWithPhone = async (phone: string) => {
     try {
-      // For login, check if user exists (skip for signup)
-      if (window.location.pathname !== "/signup") {
-        const { data: userProfile } = await supabase
-          .from("user_profiles")
-          .select("*")
-          .eq("phone", phone)
-          .maybeSingle();
-
-        if (!userProfile) {
-          navigate("/signup");
-          return {
-            error: new Error("User not found. Please sign up."),
-            verificationId: null,
-          };
-        }
-      }
+      // This only sends a Firebase OTP. Phone *sign-in* is switched off
+      // (it replayed a stored password, now erased) until it is rebuilt with
+      // the OTP checked on the server, so there is no account lookup here.
 
       // Always clear and re-create the verifier
       if (recaptchaVerifierRef.current) {
